@@ -14,6 +14,8 @@ const MSG = {
   title:      { th: "เข้าสู่ระบบ", en: "Sign in" },
   intro:      { th: "หน้านี้สำหรับผู้ใช้ที่ได้รับอนุญาตเท่านั้น กรอกอีเมลเพื่อรับรหัสเข้าสู่ระบบ 6 หลัก",
                 en: "This page is for authorized users only. Enter your email to receive a 6-digit sign-in code." },
+  // คนที่เคยใช้แล้วถามบ่อยว่าทำไมเด้งออก — token อายุ 30 วัน (ผู้ใช้ขอ 2026-12-08)
+  relogin:    { th: "เพื่อความปลอดภัย ระบบจะให้เข้าสู่ระบบใหม่ทุก 30 วัน", en: "For security, you will be asked to sign in again every 30 days." },
   email:      { th: "อีเมล", en: "Email" },
   sendCode:   { th: "ส่งรหัสเข้าสู่ระบบ", en: "Send sign-in code" },
   codeSent:   { th: "ส่งรหัส 6 หลักไปที่ {email} แล้ว (ใช้ได้ภายใน 10 นาที — หากไม่พบ โปรดตรวจสอบในโฟลเดอร์ Spam)",
@@ -134,7 +136,7 @@ export function showAuthGate(container, { onApproved, requireAdmin = false }) {
         state.email = email.value.trim().toLowerCase();
         run(async () => { await requestCode(state.email); state.step = "code"; });
       });
-      body.append(form);
+      body.append(form, el("p", "auth-note", "🔒 " + t(MSG.relogin)));
       setTimeout(() => email.focus(), 0);
     } else if (state.step === "code") {
       head.textContent = t(MSG.title);

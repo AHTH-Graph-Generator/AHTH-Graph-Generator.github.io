@@ -49,6 +49,8 @@ const MSG = {
   gapPowerOff:    { th: "ไฟดับ", en: "Power off" },
   doorCountTitle: { th: "จำนวนครั้งที่เปิด-ปิดประตู ในช่วงที่เลือก (ไม่ได้เลือก = ช่วงที่แสดงบนกราฟ) — จากสวิตช์ประตู + ตัวจับเวลาเพิ่มขึ้นโดยสวิตช์ไม่เห็น (นับที่ประตู R)", en: "Door open-close count in the selected range (or the visible range if nothing is selected), from door switches plus timer increases the switches missed (counted on door R)" },
   doorTimeTitle:  { th: "เวลาเปิดประตูรวมทั้ง 2 ประตู ในช่วงที่เลือก (ไม่ได้เลือก = ช่วงที่แสดงบนกราฟ) — จาก Cabin[1].defrostDelayTimer", en: "Total open time of both doors in the selected range (or the visible range if nothing is selected), from Cabin[1].defrostDelayTimer" },
+  doorCountTitleSep: { th: "จำนวนครั้งที่เปิด-ปิดประตู ในช่วงที่เลือก (ไม่ได้เลือก = ช่วงที่แสดงบนกราฟ) — จากสวิตช์ประตู + ตัวจับเวลาของแต่ละประตูเพิ่มขึ้นโดยสวิตช์ไม่เห็น", en: "Door open-close count in the selected range (or the visible range if nothing is selected), from door switches plus each door's timer increases the switches missed" },
+  doorTimeTitleSep:  { th: "เวลาเปิดประตูรวม ในช่วงที่เลือก (ไม่ได้เลือก = ช่วงที่แสดงบนกราฟ) — ประตู R จาก Cabin[0].defrostDelayTimer, ประตู F จาก Cabin[1].defrostDelayTimer", en: "Total door open time in the selected range (or the visible range if nothing is selected): door R from Cabin[0].defrostDelayTimer, door F from Cabin[1].defrostDelayTimer" },
   doorBoth:       { th: "รวมทั้ง 2 ประตู", en: "Both doors" },
   doorTimeMissing:{ th: "ไฟล์นี้ไม่มีคอลัมน์ Cabin[1].defrostDelayTimer", en: "This file has no Cabin[1].defrostDelayTimer column" },
   openSeconds:    { th: "{n} วินาที", en: "{n} s" },
@@ -342,10 +344,12 @@ function buildItems(result) {
     if (meta.doorMode) {
       // doors = ช่องแยกแต่ละประตูในบรรทัดล่าง (เฉพาะ count) — แสดงทั้ง 2 ประตูเสมอ คอลัมน์ไม่มี = นับ 0
       const doors = (meta.doors || []).map((key) => ({ meta: STATUS_ITEMS.find((s) => s.key === key), raw: result.status[key] || null }));
-      const timer = pickDoorTimer(meta.timer.map((key) => result.status[key]));
-      const absent = meta.doorMode === "time" ? !timer : !timer && !doors.some((d) => d.raw);
+      const { separate, timers } = doorTimers(meta.timer.map((key) => result.status[key] || null));
+      const absent = meta.doorMode === "time" ? !timers.length : !timers.length && !doors.some((d) => d.raw);
       if (absent && meta.doorMode === "count") return [];
-      return [{ meta, kind: "value", raw: null, doors, timer, times: result.times, absent, show: true }];
+      // ชื่อประตูของตัวจับเวลาแต่ละตัว (บรรทัดล่างของ Door open time แบบแยกประตู)
+      const doorNames = DOOR_KEYS.map((key) => STATUS_ITEMS.find((s) => s.key === key));
+      return [{ meta, kind: "value", raw: null, doors, timers, separate, doorNames, times: result.times, absent, show: true }];
     }
     const raw = meta.highTempLayout ? highTempRaw(result) : result.status[meta.key];
     if (!raw) return [];
@@ -464,9 +468,7 @@ function doorOpenCount(raw, start, end) {
 //   (log 1 วินาที: ตัวจับเวลาบวกช้ากว่าสวิตช์ 1–2 แถว / แถวเวลาซ้ำ ไม่ถูกนับซ้ำ)
 //   ESP32 (ห่าง 10 นาที) → แต่ละช่วงที่เพิ่ม = 1 ครั้ง
 const OPENING_JOIN_SECONDS = 60;
-function hiddenOpenings(item, start, end) {
-  const { timer, times } = item;
-  const switches = item.doors.map((d) => d.raw).filter(Boolean);
+function hiddenOpenings(timer, switches, times, start, end) {
   const isOpen = (i) => switches.some((raw) => raw[i] > 0);
   let hidden = 0, prev = -1, inEpisode = false, seen = false, lastT = NaN;
   const closeEpisode = () => { if (inEpisode && !seen) hidden++; inEpisode = false; };
@@ -491,17 +493,31 @@ function hiddenOpenings(item, start, end) {
   return hidden;
 }
 
-// ตัวจับเวลาที่ใช้: ตัวแรก (Cabin[1]) ถ้ามีค่า ≠ 0 · Cabin[1] เป็น 0 ทั้งไฟล์แต่ Cabin[0] มีค่า (รุ่นมีแค่ประตู R) → Cabin[0]
-// ทั้งคู่เป็น 0 → ตัวแรกที่มีคอลัมน์ (เวลาเปิด = 0) · ไม่มีคอลัมน์เลย → null
-function pickDoorTimer(raws) {
-  const present = raws.filter(Boolean);
-  return present.find((raw) => !isAllZero(raw)) || present[0] || null;
+// ตัวจับเวลาเปิดประตู 2 แบบ (ผู้ใช้กำหนด 2026-12-08) — raws = [Cabin[1], Cabin[0]] ตาม meta.timer
+//   แยกประตู (BONA): Cabin[0].defrostDelayTimer มีค่า → R = Cabin[0], F = Cabin[1]
+//   รวม (ALPS / HOSHI — Cabin[0] เป็น 0 ทั้งไฟล์เสมอ): Cabin[1] ตัวเดียวนับทั้ง 2 ประตู
+//   ไม่มีค่าเลย → ตัวที่มีคอลัมน์ (เวลา = 0) · ไม่มีคอลัมน์ → [] (N/A)
+// door = ช่องของประตูใน [R, F]
+const DOOR_KEYS = ["doorFc", "doorFz"];
+// ชื่อสั้นในบรรทัดล่างของ Door open time (ชื่อเต็มยาวจนตัดบรรทัดในกล่องข้างกราฟ)
+const DOOR_SHORT = [{ th: "ประตู R", en: "Door R" }, { th: "ประตู F", en: "Door F" }];
+function doorTimers([fz, fc]) {
+  if (fc && !isAllZero(fc)) return { separate: true, timers: [{ raw: fc, door: 0 }, ...(fz ? [{ raw: fz, door: 1 }] : [])] };
+  const raw = fz || fc;
+  return { separate: false, timers: raw ? [{ raw, door: 0 }] : [] };
 }
 
-// จำนวนครั้งแยกแต่ละประตู [R, F] = จากสวิตช์ + ครั้งที่สวิตช์ไม่เห็นใส่ช่อง R (ตัวจับเวลาไม่แยกประตู — ส่วนใหญ่เปิด R, ผู้ใช้กำหนด)
+// จำนวนครั้งแยกแต่ละประตู [R, F] = จากสวิตช์ + ครั้งที่สวิตช์ไม่เห็น (จากตัวจับเวลา)
+//   แยกประตู: ตัวจับเวลาของประตูไหน เทียบกับสวิตช์ประตูนั้น แล้วนับเข้าประตูนั้น
+//   รวม: เทียบกับสวิตช์ทั้ง 2 ประตู แล้วนับเข้าช่อง R (ตัวจับเวลาไม่บอกฝั่ง — ส่วนใหญ่เปิด R, ผู้ใช้กำหนด)
 function doorOpenCounts(item, start, end) {
   const counts = item.doors.map((d) => (d.raw ? doorOpenCount(d.raw, start, end) : 0));
-  if (item.timer && counts.length) counts[0] += hiddenOpenings(item, start, end);
+  if (!counts.length) return counts;
+  item.timers.forEach(({ raw, door }) => {
+    const doors = item.separate ? [item.doors[door]] : item.doors;
+    const switches = doors.map((d) => d && d.raw).filter(Boolean);
+    counts[door] += hiddenOpenings(raw, switches, item.times, start, end);
+  });
   return counts;
 }
 
@@ -1165,8 +1181,21 @@ function createStatRow(item) {
   sub.className = "stat-sub";
   if (item.doors) {
     // Door open count: บรรทัดล่างแยกแต่ละประตูแทน Min / Max / เฉลี่ย · Door open time: ไม่แยกประตู (ตัวจับเวลามีตัวเดียว)
-    cursor.title = t(item.absent ? MSG.doorTimeMissing : item.meta.doorMode === "time" ? MSG.doorTimeTitle : MSG.doorCountTitle);
-    if (!item.doors.length) {
+    cursor.title = t(item.absent ? MSG.doorTimeMissing
+      : item.meta.doorMode === "time" ? (item.separate ? MSG.doorTimeTitleSep : MSG.doorTimeTitle)
+      : (item.separate ? MSG.doorCountTitleSep : MSG.doorCountTitle));
+    if (item.meta.doorMode === "time" && item.separate) {
+      // Door open time แบบแยกประตู (BONA): บรรทัดล่าง = เวลาของแต่ละประตูเป็นนาที (ผู้ใช้กำหนด 2026-12-08)
+      item.timers.forEach(({ door }) => {
+        const part = document.createElement("span");
+        const value = document.createElement("b");
+        value.className = "num door";
+        value.textContent = "–";
+        part.append(`${t(DOOR_SHORT[door])} `, value);
+        part.title = item.doorNames[door][getLang()];
+        sub.append(part);
+      });
+    } else if (!item.doors.length) {
       // Door open time: บรรทัดล่าง = "รวมทั้ง 2 ประตู · <เวลารวมเป็นนาทีเสมอ>" (ตัวใหญ่ปรับหน่วยเอง วินาที/นาที/ชม./วัน)
       const minutes = document.createElement("b");
       minutes.className = "num door-minutes";
@@ -1249,9 +1278,11 @@ function updateStats() {
     if (item.doors) { // Door open count / time: ตัวเลขใหญ่ = รวม, บรรทัดล่าง = แยกแต่ละประตู
       if (item.absent) { tr.querySelector(".cursor").textContent = t(MSG.notPresent); return; }
       if (item.meta.doorMode === "time") {
-        const seconds = doorOpenSeconds(item.timer, start, end);
+        const parts = item.timers.map(({ raw }) => doorOpenSeconds(raw, start, end));
+        const seconds = parts.reduce((a, b) => a + b, 0);
         tr.querySelector(".cursor").textContent = fmtOpenTime(seconds);
-        tr.querySelector(".door-minutes").textContent = `(${fmtOpenMinutes(seconds)})`;
+        if (item.separate) tr.querySelectorAll(".door").forEach((b, k) => { b.textContent = fmtOpenMinutes(parts[k] || 0); });
+        else tr.querySelector(".door-minutes").textContent = `(${fmtOpenMinutes(seconds)})`;
         return;
       }
       const counts = doorOpenCounts(item, start, end);

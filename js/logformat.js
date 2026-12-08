@@ -263,8 +263,8 @@ export const STATUS_ITEMS = [
     th: "Freezer door", en: "Freezer door" },
   // ตัวจับเวลาเปิดประตู (วินาที นับขึ้นทีละ 1 ขณะประตูเปิด, reset เป็น 0 หลัง defrost ทุกครั้ง)
   //   ชื่อใน log = Cabin[1].defrostDelayTimer (ในซอฟต์แวร์ตู้ชื่อ Cabin[1].values.defrostDoorOpenedTimer)
-  //   **นับรวมทั้ง 2 ประตูที่ Cabin[1] ตัวเดียว** (ผู้ใช้ยืนยัน)
-  //   ยกเว้น Cabin[1] เป็น 0 ทั้งไฟล์แต่ Cabin[0] มีค่า (รุ่นที่มีแค่ประตู R) → ใช้ Cabin[0] แทน (pickDoorTimer ใน main.js)
+  //   ALPS / HOSHI: **นับรวมทั้ง 2 ประตูที่ Cabin[1] ตัวเดียว** (Cabin[0] เป็น 0 เสมอ — ผู้ใช้ยืนยัน)
+  //   BONA: แยกประตู R = Cabin[0], F = Cabin[1] — ตัดสินจาก Cabin[0] มีค่าในไฟล์ (doorTimers ใน main.js, ผู้ใช้กำหนด 2026-12-08)
   { key: "doorTimer", column: "Cabin[1].defrostDelayTimer",
     aliases: ["Cabin[1].values.defrostDoorOpenedTimer", "Cabin[1].defrostDoorOpenedTimer"],
     kind: "hidden", th: "Door open timer", en: "Door open timer" },
@@ -273,8 +273,9 @@ export const STATUS_ITEMS = [
     kind: "hidden", th: "Door open timer (R)", en: "Door open timer (R)" },
   // Door open count / time (At graph) — ช่วงที่นับ = ช่วงที่ลากเลือก ถ้าไม่ได้เลือก = ช่วงที่แสดงบนกราฟ · ไม่มีในกราฟ
   //   count: สวิตช์ประตูเปิด (1) แล้วปิด (0) = 1 ครั้ง ต่อประตู (doorOpenCount)
-  //          + ตัวจับเวลาเพิ่มขึ้นโดยไม่เห็นสวิตช์เปิดเลย (เปิด-ปิดระหว่างแถว เช่น ESP32 ทุก 10 นาที) = นับเพิ่ม 1 ครั้งที่ประตู R (hiddenOpenings)
-  //   time:  รวมเวลาเปิดจากตัวจับเวลา — ค่าสูงสุดก่อน reset ของแต่ละรอบรวมกัน (doorOpenSeconds) · ไม่แยกประตู
+  //          + ตัวจับเวลาเพิ่มขึ้นโดยไม่เห็นสวิตช์เปิดเลย (เปิด-ปิดระหว่างแถว เช่น ESP32 ทุก 10 นาที) = นับเพิ่ม 1 ครั้ง (hiddenOpenings)
+  //          ที่ประตู R (ALPS ตัวจับเวลารวม) / ที่ประตูของตัวจับเวลานั้น (BONA แยกประตู)
+  //   time:  รวมเวลาเปิดจากตัวจับเวลา — ค่าสูงสุดก่อน reset ของแต่ละรอบรวมกัน (doorOpenSeconds) · BONA แสดงแยกประตูในบรรทัดล่าง
   { key: "doorOpenTotal", doors: ["doorFc", "doorFz"], timer: ["doorTimer", "doorTimerR"], doorMode: "count", group: "system", kind: "value",
     th: "Door open count (At graph)", en: "Door open count (At graph)" },
   { key: "doorOpenTime", timer: ["doorTimer", "doorTimerR"], doorMode: "time", group: "system", kind: "value",

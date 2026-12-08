@@ -283,6 +283,7 @@ body.live-mode #dropzone, body.live-mode .sample-line { display: none; }
 .auth-card h2 { font-size: 1.25rem; }
 .auth-body { display: flex; flex-direction: column; gap: 12px; }
 .auth-body p { margin: 0; }
+.auth-body .auth-note { font-size: 0.8rem; color: var(--muted); }
 .auth-form { display: flex; flex-direction: column; gap: 12px; }
 .auth-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
 .auth-field input, .auth-field textarea {
